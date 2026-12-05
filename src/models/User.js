@@ -1,7 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-
-const ROLES = ['resident', 'technician', 'admin'];
+const { CATEGORIES, BLOCKS } = require('../constants');
 
 const userSchema = new mongoose.Schema(
   {
@@ -15,16 +14,16 @@ const userSchema = new mongoose.Schema(
       match: [/^\S+@\S+\.\S+$/, 'Email is invalid'],
     },
     password: { type: String, required: true, minlength: [6, 'Password must be at least 6 characters'], select: false },
-    role: { type: String, enum: ROLES, default: 'resident' },
+    role: { type: String, enum: ['resident', 'technician', 'admin'], default: 'resident' },
     phone: { type: String, trim: true, maxlength: 15 },
-    room: { type: String, trim: true, maxlength: 20 }, // resident: room / flat number
-    skills: [{ type: String, enum: ['plumbing', 'electrical', 'carpentry', 'internet', 'cleaning', 'other'] }], // technician
+    block: { type: String, enum: [...BLOCKS, null], default: null },
+    room: { type: String, trim: true, maxlength: 20 },
+    skills: [{ type: String, enum: CATEGORIES }],
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
 );
 
-// Hash the password whenever it is set or changed.
 userSchema.pre('save', async function () {
   if (!this.isModified('password')) return;
   this.password = await bcrypt.hash(this.password, 10);
@@ -34,5 +33,9 @@ userSchema.methods.matchPassword = function (plain) {
   return bcrypt.compare(plain, this.password);
 };
 
+userSchema.methods.toPublic = function () {
+  const { _id, name, email, role, phone, block, room, skills, isActive } = this;
+  return { id: _id, name, email, role, phone, block, room, skills, isActive };
+};
+
 module.exports = mongoose.model('User', userSchema);
-module.exports.ROLES = ROLES;

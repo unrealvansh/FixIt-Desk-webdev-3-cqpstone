@@ -4,9 +4,7 @@ function notFound(req, res) {
   res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.originalUrl}` });
 }
 
-// Error-handling middleware (4 args). Express 5 forwards rejected async handlers here automatically.
-// eslint-disable-next-line no-unused-vars
-function errorHandler(err, req, res, next) {
+function errorHandler(err, req, res, _next) {
   let status = err.statusCode || 500;
   let message = err.message || 'Server error';
 
@@ -26,7 +24,7 @@ function errorHandler(err, req, res, next) {
 
   if (status >= 500) {
     console.error(err);
-    if (process.env.NODE_ENV === 'production') message = 'Server error'; // never leak internals in prod
+    if (process.env.NODE_ENV === 'production') message = 'Server error';
   }
   res.status(status).json({ success: false, message });
 }

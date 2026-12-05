@@ -2,7 +2,6 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 
-// Authentication: who are you? Reads "Authorization: Bearer <token>".
 async function protect(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -21,7 +20,6 @@ async function protect(req, res, next) {
   next();
 }
 
-// Authorization: are you allowed? Usage: authorize('admin', 'technician')
 const authorize = (...roles) => (req, res, next) => {
   if (!roles.includes(req.user.role)) throw new AppError(`Role '${req.user.role}' cannot access this resource`, 403);
   next();

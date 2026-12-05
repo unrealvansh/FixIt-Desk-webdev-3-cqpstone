@@ -1,7 +1,7 @@
 {
   "name": "fixit-desk",
-  "version": "1.0.0",
-  "description": "Hostel / society maintenance complaint management system with AI triage and RAG help desk",
+  "version": "2.0.0",
+  "description": "Maintenance operations platform for hostels and housing societies: SLA-driven dispatch, preventive plans, asset history and analytics",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
@@ -12,7 +12,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

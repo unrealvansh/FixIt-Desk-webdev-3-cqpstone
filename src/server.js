@@ -6,19 +6,29 @@ if (!process.env.JWT_SECRET) {
   process.exit(1);
 }
 
-const app = require('./app'); // required after dotenv so services read env vars
+const app = require('./app');
+const { startScheduler } = require('./services/scheduler');
+
 const PORT = process.env.PORT || 5000;
 
-(async () => {
-  try {
-    await connectDB();
-    if (isMemory()) await require('./seed').seed(); // in-memory DB starts empty, fill it with demo data
-    const server = app.listen(PORT, () => console.log(`FixIt Desk running at http://localhost:${PORT}`));
-    const shutdown = async () => { server.close(); await disconnectDB(); process.exit(0); };
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
-  } catch (err) {
-    console.error('Startup failed:', err.message);
-    process.exit(1);
-  }
-})();
+async function start() {
+  await connectDB();
+  if (isMemory()) await require('./seed').seed();
+
+  const timer = startScheduler();
+  const server = app.listen(PORT, () => console.log(`FixIt Desk running at http://localhost:${PORT}`));
+
+  const shutdown = async () => {
+    clearInterval(timer);
+    server.close();
+    await disconnectDB();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+start().catch((err) => {
+  console.error('Startup failed:', err.message);
+  process.exit(1);
+});

@@ -1,14 +1,13 @@
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const { signToken } = require('../middleware/auth');
+const { ok } = require('../utils/respond');
 
-const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email, role: u.role, phone: u.phone, room: u.room, skills: u.skills });
-
-// Public sign-up is for residents only; technicians are created by the admin.
 exports.register = async (req, res) => {
-  const { name, email, password, phone, room } = req.body;
-  const user = await User.create({ name, email, password, phone, room, role: 'resident' });
-  res.status(201).json({ success: true, message: 'Registered successfully', data: { token: signToken(user), user: publicUser(user) } });
+  const { name, email, password, phone, block, room } = req.body;
+  if (!block) throw new AppError('Block is required', 400);
+  const user = await User.create({ name, email, password, phone, block, room, role: 'resident' });
+  ok(res, { token: signToken(user), user: user.toPublic() }, 'Registered successfully', 201);
 };
 
 exports.login = async (req, res) => {
@@ -17,20 +16,17 @@ exports.login = async (req, res) => {
   const user = await User.findOne({ email: String(email).toLowerCase() }).select('+password');
   if (!user || !(await user.matchPassword(password))) throw new AppError('Invalid email or password', 401);
   if (!user.isActive) throw new AppError('Account is deactivated. Contact the admin', 403);
-  res.json({ success: true, message: 'Login successful', data: { token: signToken(user), user: publicUser(user) } });
+  ok(res, { token: signToken(user), user: user.toPublic() }, 'Login successful');
 };
 
-exports.me = (req, res) => res.json({ success: true, data: publicUser(req.user) });
+exports.me = (req, res) => ok(res, req.user.toPublic());
 
 exports.updateMe = async (req, res) => {
-  const { name, phone, room, password } = req.body; // role/email/isActive are deliberately not editable here
   const user = await User.findById(req.user._id);
-  if (name !== undefined) user.name = name;
-  if (phone !== undefined) user.phone = phone;
-  if (room !== undefined) user.room = room;
-  if (password) user.password = password;
+  for (const field of ['name', 'phone', 'room', 'block']) {
+    if (req.body[field] !== undefined) user[field] = req.body[field];
+  }
+  if (req.body.password) user.password = req.body.password;
   await user.save();
-  res.json({ success: true, message: 'Profile updated', data: publicUser(user) });
+  ok(res, user.toPublic(), 'Profile updated');
 };
-
-exports.publicUser = publicUser;

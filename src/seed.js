@@ -1,119 +1,176 @@
-// Demo data. Run: npm run seed   (WARNING: wipes users, tickets and knowledge docs first)
 const User = require('./models/User');
-const Ticket = require('./models/Ticket');
-const KnowledgeDoc = require('./models/KnowledgeDoc');
+const WorkOrder = require('./models/WorkOrder');
+const Asset = require('./models/Asset');
+const MaintenancePlan = require('./models/MaintenancePlan');
+const Notice = require('./models/Notice');
+const Notification = require('./models/Notification');
+const { SLA_HOURS } = require('./constants');
 
 const DEMO_PASSWORD = 'Pass@123';
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
 
-const KB = [
-  {
-    title: 'Water supply timings',
-    tags: ['water', 'plumbing'],
-    content: `Hot water is available in all blocks from 6:00 AM to 9:00 AM and 7:00 PM to 10:00 PM. Geysers are switched off outside these hours to save power.
+function random(seed) {
+  let state = seed;
+  return () => {
+    state = (state * 1664525 + 1013904223) % 4294967296;
+    return state / 4294967296;
+  };
+}
 
-If there is no water at all in your washroom, first check whether the whole floor is affected. A whole-floor outage is fixed by the maintenance team within 2 hours; raise a HIGH priority complaint.
-
-A dripping tap or slow-filling flush is a MEDIUM priority complaint and is usually fixed within 24 hours.`,
-  },
-  {
-    title: 'Electrical safety',
-    tags: ['electrical', 'safety'],
-    content: `If you see sparks, smell burning or get a shock from a switch, switch off the MCB in your room immediately and call the warden desk at extension 100. Then raise a HIGH priority complaint.
-
-Personal heaters, induction cookers and kettles above 1000W are not allowed in rooms; they trip the block MCB.
-
-Tube light or fan not working is a MEDIUM priority complaint. Electricians are on duty from 9:00 AM to 7:00 PM.`,
-  },
-  {
-    title: 'Wi-Fi and internet',
-    tags: ['internet', 'wifi'],
-    content: `Connect to the HOSTEL-WIFI network and log in with your student ID and portal password. Each student can register up to 3 devices.
-
-If Wi-Fi is slow, forget the network and reconnect, and try a LAN cable if your room has a port. If the whole floor has no internet, raise a complaint under the Internet category.
-
-The network team resets the routers every Sunday between 2:00 AM and 4:00 AM, so short outages then are expected.`,
-  },
-  {
-    title: 'Room furniture and keys',
-    tags: ['carpentry', 'room'],
-    content: `Each room has a bed, a study table, a chair and a cupboard. Broken furniture is repaired by the carpenter; raise a Carpentry complaint with your room number.
-
-Lost room keys: a duplicate key costs Rs 200 and is issued by the warden office within one working day. Door lock jammed with you locked out is treated as HIGH priority.
-
-Do not move furniture between rooms. Damage caused by misuse is charged to the resident.`,
-  },
-  {
-    title: 'Cleaning and pest control',
-    tags: ['cleaning'],
-    content: `Corridors and washrooms are cleaned twice a day, at 8:00 AM and 4:00 PM. Rooms are cleaned on request once a week; raise a Cleaning complaint to book a slot.
-
-Pest control (cockroaches, rats, mosquitoes) is done block-wise on the first Saturday of every month. For an urgent infestation raise a Cleaning complaint and mention the room.
-
-Garbage must be put in the floor bins; overflowing bins can be reported as a LOW priority complaint.`,
-  },
-  {
-    title: 'How complaints work',
-    tags: ['process', 'help'],
-    content: `Raise a complaint from the dashboard with a clear title, description and location. The AI triage button suggests a category and priority, which you can change.
-
-Status flow: open -> assigned (admin picks a technician) -> in progress -> resolved -> closed (after you rate the work). You can cancel a complaint while it is open or assigned.
-
-Target response times: HIGH within 2 hours, MEDIUM within 24 hours, LOW within 72 hours.`,
-  },
+const ISSUES = [
+  { category: 'plumbing', title: 'Tap leaking in washroom', description: 'Tap keeps dripping even when fully closed.', priority: 'medium' },
+  { category: 'plumbing', title: 'No hot water from geyser', description: 'Geyser light is on but the water stays cold.', priority: 'medium', asset: 'GEY-B2-01' },
+  { category: 'plumbing', title: 'Washroom drain blocked', description: 'Water collecting on the floor, drain is slow.', priority: 'high', scope: 'common' },
+  { category: 'electrical', title: 'Tube light flickering', description: 'Tube light flickers and switches off after a few minutes.', priority: 'low' },
+  { category: 'electrical', title: 'Socket sparking near bed', description: 'Small sparks when plugging in a charger.', priority: 'high' },
+  { category: 'electrical', title: 'Corridor lights not working', description: 'Half the corridor is dark after 8 PM.', priority: 'medium', scope: 'common' },
+  { category: 'electrical', title: 'AC not cooling', description: 'AC runs but the room does not cool down.', priority: 'medium', asset: 'AC-A1-03' },
+  { category: 'internet', title: 'Wi-Fi down on the floor', description: 'No internet on the whole floor since morning.', priority: 'high', scope: 'common', asset: 'RTR-C3-01' },
+  { category: 'internet', title: 'LAN port not working', description: 'LAN cable shows no connection in the room.', priority: 'low' },
+  { category: 'carpentry', title: 'Cupboard hinge broken', description: 'Left door of the cupboard has come off.', priority: 'low' },
+  { category: 'carpentry', title: 'Door lock jammed', description: 'Key turns but the lock does not open.', priority: 'high' },
+  { category: 'housekeeping', title: 'Garbage not collected', description: 'Floor bin overflowing for two days.', priority: 'low', scope: 'common' },
+  { category: 'housekeeping', title: 'Cockroaches in pantry', description: 'Pantry needs pest control.', priority: 'medium', scope: 'common' },
+  { category: 'civil', title: 'Ceiling seepage', description: 'Damp patch on the ceiling is growing.', priority: 'medium' },
 ];
 
 async function seed() {
-  await Promise.all([User.deleteMany({}), Ticket.deleteMany({}), KnowledgeDoc.deleteMany({})]);
+  await Promise.all([User, WorkOrder, Asset, MaintenancePlan, Notice, Notification].map((m) => m.deleteMany({})));
+  const rand = random(42);
+  const pickOne = (list) => list[Math.floor(rand() * list.length)];
+  const now = Date.now();
 
-  const mk = (data) => User.create({ password: DEMO_PASSWORD, ...data });
-  const admin = await mk({ name: 'Warden Office', email: 'admin@fixit.test', role: 'admin', phone: '9000000001' });
-  const ravi = await mk({ name: 'Ravi Kumar', email: 'ravi@fixit.test', role: 'technician', phone: '9000000002', skills: ['plumbing', 'carpentry'] });
-  const sana = await mk({ name: 'Sana Shaikh', email: 'sana@fixit.test', role: 'technician', phone: '9000000003', skills: ['electrical', 'internet'] });
-  const aman = await mk({ name: 'Aman Verma', email: 'aman@fixit.test', role: 'resident', room: 'B-204', phone: '9000000004' });
-  const neha = await mk({ name: 'Neha Patil', email: 'neha@fixit.test', role: 'resident', room: 'A-112', phone: '9000000005' });
+  const make = (data) => User.create({ password: DEMO_PASSWORD, ...data });
+  const admin = await make({ name: 'Estate Office', email: 'admin@fixitdesk.test', role: 'admin', phone: '9000000001' });
+  const techs = [
+    await make({ name: 'Ravi Kumar', email: 'ravi@fixitdesk.test', role: 'technician', phone: '9000000002', skills: ['plumbing', 'civil'] }),
+    await make({ name: 'Sana Shaikh', email: 'sana@fixitdesk.test', role: 'technician', phone: '9000000003', skills: ['electrical', 'internet'] }),
+    await make({ name: 'Mohan Das', email: 'mohan@fixitdesk.test', role: 'technician', phone: '9000000004', skills: ['carpentry', 'civil'] }),
+    await make({ name: 'Priya Nair', email: 'priya@fixitdesk.test', role: 'technician', phone: '9000000005', skills: ['housekeeping', 'plumbing'] }),
+  ];
+  const residents = [
+    await make({ name: 'Aman Verma', email: 'aman@fixitdesk.test', block: 'B', room: 'B-204', phone: '9000000011' }),
+    await make({ name: 'Neha Patil', email: 'neha@fixitdesk.test', block: 'A', room: 'A-112', phone: '9000000012' }),
+    await make({ name: 'Kabir Singh', email: 'kabir@fixitdesk.test', block: 'C', room: 'C-310', phone: '9000000013' }),
+    await make({ name: 'Riya Sharma', email: 'riya@fixitdesk.test', block: 'B', room: 'B-215', phone: '9000000014' }),
+    await make({ name: 'Arjun Mehta', email: 'arjun@fixitdesk.test', block: 'D', room: 'D-008', phone: '9000000015' }),
+    await make({ name: 'Ishita Rao', email: 'ishita@fixitdesk.test', block: 'A', room: 'A-201', phone: '9000000016' }),
+  ];
 
-  await KnowledgeDoc.insertMany(KB.map((d) => ({ ...d, createdBy: admin._id })));
+  const assetRows = [
+    ['GEY-B2-01', 'Geyser 25L, washroom 2', 'plumbing', 'B', 'Floor 2 washroom'],
+    ['GEY-A1-02', 'Geyser 25L, washroom 1', 'plumbing', 'A', 'Floor 1 washroom'],
+    ['AC-A1-03', 'Split AC 1.5T', 'electrical', 'A', 'Common room'],
+    ['RTR-C3-01', 'Wi-Fi access point', 'internet', 'C', 'Floor 3 corridor'],
+    ['RTR-B2-01', 'Wi-Fi access point', 'internet', 'B', 'Floor 2 corridor'],
+    ['PMP-D0-01', 'Water pump 2HP', 'plumbing', 'D', 'Pump room'],
+    ['TNK-B0-01', 'Overhead water tank', 'plumbing', 'B', 'Terrace'],
+    ['EXT-A0-01', 'Fire extinguisher set', 'other', 'A', 'Ground floor lobby'],
+    ['DG-C0-01', 'Diesel generator 62.5 kVA', 'electrical', 'C', 'Service yard'],
+  ];
+  const assets = {};
+  for (const [tag, name, category, block, location] of assetRows) {
+    assets[tag] = await Asset.create({ tag, name, category, block, location, installedOn: new Date('2023-07-01') });
+  }
 
-  const hoursAgo = (h) => new Date(Date.now() - h * 3600000);
-  // createdAt = time of the first history entry, so seeded timings (avg resolution hours) look real
-  const t = (doc) => new Ticket({ createdAt: doc.history[0].at, ...doc }).save();
-  await t({
-    title: 'Bathroom tap leaking continuously', description: 'The tap in the B-204 washroom keeps dripping even when fully closed.',
-    category: 'plumbing', priority: 'medium', location: 'B-204', raisedBy: aman._id, status: 'open',
-    history: [{ status: 'open', note: 'Complaint raised', by: aman._id }],
-  });
-  await t({
-    title: 'Switchboard sparking near bed', description: 'Small sparks come from the socket when I plug in my charger.',
-    category: 'electrical', priority: 'high', location: 'A-112', raisedBy: neha._id, assignedTo: sana._id, status: 'in_progress',
-    history: [
-      { status: 'open', note: 'Complaint raised', by: neha._id, at: hoursAgo(3) },
-      { status: 'assigned', note: 'Assigned to Sana Shaikh', by: admin._id, at: hoursAgo(2.5) },
-      { status: 'in_progress', note: 'Checking wiring, MCB switched off', by: sana._id, at: hoursAgo(2) },
-    ],
-    comments: [{ by: neha._id, text: 'Please come before 6 PM, I have a lab after that.', at: hoursAgo(2.7) }],
-  });
-  await t({
-    title: 'Cupboard door hinge broken', description: 'Left door of the cupboard has come off its hinge.',
-    category: 'carpentry', priority: 'low', location: 'B-204', raisedBy: aman._id, assignedTo: ravi._id, status: 'closed',
-    resolvedAt: hoursAgo(20), rating: 5, feedback: 'Quick fix, thanks Ravi!',
-    history: [
-      { status: 'open', note: 'Complaint raised', by: aman._id, at: hoursAgo(48) },
-      { status: 'assigned', note: 'Assigned to Ravi Kumar', by: admin._id, at: hoursAgo(40) },
-      { status: 'in_progress', by: ravi._id, at: hoursAgo(22) },
-      { status: 'resolved', note: 'New hinge fitted', by: ravi._id, at: hoursAgo(20) },
-      { status: 'closed', note: 'Rated 5/5', by: aman._id, at: hoursAgo(19) },
-    ],
-  });
-  await t({
-    title: 'Wi-Fi not working on 2nd floor', description: 'No internet on the whole second floor of B block since morning.',
-    category: 'internet', priority: 'high', location: 'B block, floor 2', raisedBy: aman._id, assignedTo: sana._id, status: 'assigned',
-    history: [
-      { status: 'open', note: 'Complaint raised', by: aman._id, at: hoursAgo(1) },
-      { status: 'assigned', note: 'Assigned to Sana Shaikh', by: admin._id, at: hoursAgo(0.5) },
-    ],
+  const orders = [];
+  for (let daysAgo = 13; daysAgo >= 0; daysAgo--) {
+    const count = 1 + Math.floor(rand() * 3);
+    for (let i = 0; i < count; i++) {
+      const issue = pickOne(ISSUES);
+      const resident = issue.asset
+        ? residents.find((r) => r.block === assets[issue.asset].block) || pickOne(residents)
+        : pickOne(residents);
+      const createdAt = new Date(now - daysAgo * DAY - Math.floor(rand() * 10) * HOUR);
+      const slaMs = SLA_HOURS[issue.priority] * HOUR;
+      const tech = techs.find((t) => t.skills.includes(issue.category)) || techs[0];
+      const age = now - createdAt.getTime();
+
+      const doc = {
+        title: issue.title,
+        description: issue.description,
+        category: issue.category,
+        priority: issue.priority,
+        scope: issue.scope || 'room',
+        block: resident.block,
+        location: issue.scope === 'common' ? `Block ${resident.block} common area` : resident.room,
+        asset: issue.asset ? assets[issue.asset]._id : null,
+        raisedBy: resident._id,
+        createdAt,
+        dueAt: new Date(createdAt.getTime() + slaMs),
+        history: [{ status: 'open', note: 'Request raised', by: resident._id, at: createdAt }],
+      };
+
+      const roll = rand();
+      const stage = age > 2 * DAY ? (roll < 0.08 ? 'cancelled' : 'closed') : roll < 0.3 ? 'open' : roll < 0.55 ? 'assigned' : roll < 0.75 ? 'in_progress' : 'resolved';
+      if (stage === 'cancelled') {
+        doc.status = 'cancelled';
+        doc.history.push({ status: 'cancelled', note: 'Fixed on its own', by: resident._id, at: new Date(createdAt.getTime() + HOUR) });
+      } else if (stage !== 'open') {
+        const assignedAt = new Date(createdAt.getTime() + slaMs * 0.1);
+        doc.assignedTo = tech._id;
+        doc.status = 'assigned';
+        doc.history.push({ status: 'assigned', note: `Assigned to ${tech.name}`, by: admin._id, at: assignedAt });
+        if (stage !== 'assigned') {
+          doc.status = 'in_progress';
+          doc.history.push({ status: 'in_progress', by: tech._id, at: new Date(createdAt.getTime() + slaMs * 0.3) });
+        }
+        if (stage === 'resolved' || stage === 'closed') {
+          const late = rand() < 0.15;
+          const resolvedAt = new Date(Math.min(now - HOUR, createdAt.getTime() + slaMs * (late ? 1.4 : 0.4 + rand() * 0.5)));
+          doc.status = 'resolved';
+          doc.resolvedAt = resolvedAt;
+          doc.history.push({ status: 'resolved', note: 'Work completed', by: tech._id, at: resolvedAt });
+          if (stage === 'closed') {
+            doc.status = 'closed';
+            doc.rating = late ? 3 : 4 + Math.round(rand());
+            doc.history.push({ status: 'closed', note: `Rated ${doc.rating}/5`, by: resident._id, at: new Date(resolvedAt.getTime() + 2 * HOUR) });
+          }
+        }
+      }
+      if (doc.scope === 'common' && doc.status !== 'cancelled') {
+        doc.affected = residents.filter((r) => r.block === resident.block && !r._id.equals(resident._id)).map((r) => r._id);
+      }
+      orders.push(doc);
+    }
+  }
+
+  orders.push({
+    title: 'Geyser tripping the MCB',
+    description: 'Geyser trips the MCB as soon as it is switched on.',
+    category: 'electrical',
+    priority: 'high',
+    block: 'B',
+    location: 'Floor 2 washroom',
+    scope: 'common',
+    asset: assets['GEY-B2-01']._id,
+    raisedBy: residents[0]._id,
+    affected: [residents[3]._id],
+    createdAt: new Date(now - 7 * HOUR),
+    dueAt: new Date(now - 3 * HOUR),
+    status: 'open',
+    history: [{ status: 'open', note: 'Request raised', by: residents[0]._id, at: new Date(now - 7 * HOUR) }],
+    comments: [{ by: residents[3]._id, text: 'Same problem since yesterday night, no hot water at all.', at: new Date(now - 6 * HOUR) }],
   });
 
-  console.log(`Seeded demo data. All demo accounts use password: ${DEMO_PASSWORD}`);
+  for (const doc of orders) await new WorkOrder(doc).save();
+
+  await MaintenancePlan.insertMany([
+    { title: 'Overhead tank cleaning', description: 'Drain, scrub and disinfect the overhead tank.', category: 'plumbing', block: 'B', location: 'Terrace', asset: assets['TNK-B0-01']._id, everyDays: 90, nextDueAt: new Date(now - HOUR), createdBy: admin._id },
+    { title: 'Generator load test', description: 'Run the DG on load for 30 minutes, check fuel and battery.', category: 'electrical', block: 'C', location: 'Service yard', asset: assets['DG-C0-01']._id, everyDays: 7, nextDueAt: new Date(now + 2 * DAY), createdBy: admin._id },
+    { title: 'Fire extinguisher inspection', description: 'Check pressure gauge, seal and expiry on every extinguisher.', category: 'other', block: 'A', location: 'All floors', asset: assets['EXT-A0-01']._id, everyDays: 30, nextDueAt: new Date(now + 9 * DAY), createdBy: admin._id },
+    { title: 'AC filter cleaning', description: 'Clean filters and check gas pressure.', category: 'electrical', block: 'A', location: 'Common room', asset: assets['AC-A1-03']._id, everyDays: 45, nextDueAt: new Date(now + 20 * DAY), createdBy: admin._id },
+    { title: 'Pest control round', description: 'Gel treatment in pantries and washrooms.', category: 'housekeeping', block: 'D', location: 'All floors', everyDays: 30, nextDueAt: new Date(now + 4 * DAY), createdBy: admin._id },
+  ]);
+
+  await Notice.insertMany([
+    { title: 'Water supply shutdown on Saturday', body: 'Block B water supply will be off from 10 AM to 1 PM for overhead tank cleaning. Please store water in advance.', block: 'B', pinned: true, createdBy: admin._id },
+    { title: 'Generator test every Monday', body: 'You may notice a short power switch-over around 11 AM every Monday during the generator load test.', createdBy: admin._id },
+    { title: 'Report sparking sockets immediately', body: 'Switch off the room MCB and raise a high priority request. Do not use the socket until it is checked.', pinned: true, createdBy: admin._id },
+  ]);
+
+  console.log(`Seeded ${orders.length} work orders. Demo password for every account: ${DEMO_PASSWORD}`);
 }
 
 module.exports = { seed, DEMO_PASSWORD };
@@ -123,6 +180,9 @@ if (require.main === module) {
   const { connectDB, disconnectDB } = require('./config/db');
   connectDB()
     .then(seed)
-    .catch((err) => { console.error(err); process.exitCode = 1; })
+    .catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    })
     .finally(disconnectDB);
 }

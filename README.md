@@ -1,151 +1,140 @@
-# FixIt Desk — Hostel & Society Maintenance Complaint System
+# FixIt Desk
 
-A full-stack web app where **residents** raise maintenance complaints, the **admin (warden office)** assigns them to **technicians**, technicians update the work status, and residents rate the fix. It adds **AI triage** (suggests category and priority) and a **RAG help desk** that answers questions from the hostel's own rules and FAQ documents.
+**Maintenance operations platform for hostels, PGs and housing societies.**
 
-Built with **Node.js, Express 5, MongoDB (Mongoose), JWT, bcrypt**, a vanilla-JS frontend, **Claude API** for AI, **node:test + Supertest** for automated tests, and **Docker Compose** for deployment.
+FixIt Desk runs a residential campus the way a facilities team runs a building: every problem becomes a work order with a service-level clock, it is dispatched to the right technician, recurring jobs run on a schedule before anything breaks, every asset keeps a repair history, and the estate office sees SLA compliance, repair time and failure hot spots across all blocks.
+
+Repository: https://github.com/unrealvansh/FixIt-Desk-webdev-3-cqpstone
 
 ---
 
 ## A. Problem Statement
 
-In most hostels, PGs and housing societies, maintenance complaints (leaking taps, dead fans, broken Wi-Fi, jammed locks) are reported on paper registers, WhatsApp groups or by walking to the warden's office. This causes real problems:
+A typical hostel or housing society has hundreds of residents, a few blocks, a small maintenance crew and one warden or estate office. Maintenance is still run on a paper register, WhatsApp groups and phone calls. That causes the same failures everywhere:
 
-- **Complaints get lost.** A message in a busy WhatsApp group scrolls away; a register entry is never followed up.
-- **No accountability.** Nobody knows who was assigned, when work started, or whether it was actually fixed.
-- **No prioritisation.** A sparking socket (a safety risk) waits in the same queue as a squeaky door.
-- **Repeated questions.** The office answers "what are the hot-water timings?" or "how do I get a duplicate key?" dozens of times a week.
-- **No data.** The warden cannot see which technician is overloaded, which category breaks most, or how long fixes take.
+1. **No accountability for time.** Nobody knows how long a request has been open or whether it is late. A broken geyser and a dead Wi-Fi router wait in the same pile.
+2. **Duplicate noise.** When a corridor light or a water cooler fails, ten residents complain separately and the office cannot tell how many people are affected.
+3. **Only reactive work.** Water tanks, fire extinguishers and AC filters get attention only after they fail, because recurring jobs live in someone's memory.
+4. **No memory of assets.** The same pump is repaired again and again with no record that it has failed four times this quarter and should be replaced.
+5. **Unfair workload.** Jobs go to whoever picks up the phone, not to the technician with the right skill and the lightest queue.
+6. **No numbers.** Management cannot answer basic questions: what share of jobs meet their deadline, how long a fix takes, which block and trade produce the most work.
 
-**Target users:** college hostels, PG accommodations, housing societies, and small campuses that have an office, a few maintenance staff and many residents.
-
-**Why it is needed:** a single tracked system gives every complaint an ID, an owner, a status history and a rating, so nothing is lost and the office can measure and improve response times. AI triage flags urgent issues immediately, and the help desk answers routine questions without staff time.
+Residents get no visibility, technicians get no clear queue, and the office has no data to improve anything.
 
 ---
 
-## B. Solution & Technology Stack
+## B. Solution & Tech Stack
 
 ### Solution
 
-FixIt Desk models the real workflow as a **state machine**:
+FixIt Desk is a full-stack web app with three role-specific workspaces.
 
-```
-open ──► assigned ──► in_progress ──► resolved ──► closed (resident rates 1-5)
-  │          │
-  └──────────┴──► cancelled
-```
-
-Every transition is checked on the server (a technician cannot jump from `assigned` to `resolved`, a closed ticket cannot be cancelled) and recorded in the ticket's timeline with who did it and when.
-
-### Features
-
-| Area | Features |
+| Capability | What it does |
 |---|---|
-| Authentication | Resident self sign-up, login for all roles, JWT sessions, bcrypt password hashing, profile update |
-| Authorization | Role-based access (`resident`, `technician`, `admin`) + ownership checks (residents see only their tickets, technicians only tickets assigned to them) |
-| Complaints | Raise, list with search/filters/pagination, view detail, comment thread, cancel, rate & close |
-| Workflow | Admin assigns/reassigns technicians; technician starts work and resolves with a note; full timeline |
-| Admin dashboard | Totals by status/category, per-technician workload and average rating, average resolution time (MongoDB aggregation pipelines) |
-| User management | Admin creates technician accounts with skills, activates/deactivates users |
-| AI triage | Suggests category + priority from the complaint text (Claude API; rule-based fallback without a key) |
-| RAG help desk | Admin manages a knowledge base; residents ask questions; the server retrieves the most relevant passages (TF-IDF + cosine similarity) and Claude answers only from them, with sources |
-| Audit log | Node `EventEmitter` + `fs/promises` write every ticket event to `logs/activity.log`; admin can view it |
-| Security | helmet headers, CORS, rate limiting on login and AI routes, JSON body size limit, input validation, no internal errors leaked in production |
+| **SLA-tracked work orders** | Every request gets a due time from its priority (high 4h, medium 24h, low 72h). The UI shows the time left or the time past due, and overdue jobs are escalated automatically to the office. |
+| **Common-area requests with crowd signal** | A request can be for a private room or a common area. Residents of the same block see common-area jobs and press "I am affected too" instead of filing duplicates. Three affected residents raise the job to high priority and tighten its deadline. |
+| **Skill and workload based dispatch** | The office assigns by hand or presses Auto-assign, which picks the active technician with the matching skill and the fewest open jobs. |
+| **Preventive maintenance plans** | Recurring jobs (tank cleaning every 90 days, extinguisher check every 30 days) open work orders by themselves through a background scheduler. |
+| **Asset registry and failure history** | Geysers, pumps, routers and coolers are registered with a tag. Each work order can point at an asset. Assets with 3 or more resident requests in 90 days are flagged for replacement. |
+| **Operations analytics** | SLA compliance, mean time to repair, average rating, a 14-day created vs resolved chart, a block by category heat map, technician load and on-time rate, repeat-failure assets, CSV export. |
+| **Closed feedback loop** | The technician resolves, the resident rates the fix from 1 to 5 to close it, and the rating feeds the technician's score. |
+| **Notifications and audit trail** | An event bus creates in-app notifications (bell with unread count) and writes an append-only activity log. |
+| **Notices** | The office posts shutdown or cleaning notices for all blocks or one block. |
+| **Fast UI** | Command palette (Ctrl K) with live work order search, keyboard navigation (G then O/W/A/P/N), dark operations-console design. |
 
-### Technology stack and where each concept is used
+### Tech Stack
 
-| Technology / concept | Used for | Where |
-|---|---|---|
-| **Node.js core modules** | `events` (EventEmitter), `fs/promises`, `path` | `src/services/eventBus.js` |
-| **ES6+ / async-await / modules** | Classes, destructuring, private methods (`#move`), `Promise.all`, CommonJS modules | everywhere, e.g. `src/services/ticketService.js` |
-| **OOP** | `TicketService`, `AiService`, `AppError extends Error` | `src/services`, `src/utils` |
-| **Express 5** | Routing, `express.Router`, route chaining | `src/routes/*` |
-| **Middleware** | built-in (`express.json`, `express.static`), third-party (`helmet`, `cors`, `morgan`, `express-rate-limit`), custom (`protect`, `authorize`), router-level, error-handling | `src/app.js`, `src/middleware/*` |
-| **REST API design** | Resource URLs, correct verbs and status codes (200/201/400/401/403/404/409/500), uniform JSON responses | `src/controllers/*` |
-| **MVC / modular structure** | models → services → controllers → routes | `src/` |
-| **MongoDB + Mongoose** | Schemas, validation, indexes, hooks, `populate`, aggregation pipelines | `src/models/*`, `TicketService.stats()` |
-| **Embed vs reference** | Timeline and comments are **embedded** in the ticket; users are **referenced** | `src/models/Ticket.js` |
-| **bcrypt** | Password hashing in a `pre('save')` hook (`bcryptjs`, same API, no native build on Windows) | `src/models/User.js` |
-| **JWT** | Stateless login tokens, `Authorization: Bearer` | `src/middleware/auth.js` |
-| **dotenv** | Secrets and config outside code | `.env.example`, `src/server.js` |
-| **LLD / SOLID** | Single Responsibility (controller vs service), dependency injection through constructors (services can take a mock model/client), one transition table as the source of truth | `src/services/ticketService.js` |
-| **Automated testing** | Unit tests + API integration tests with Supertest on an in-memory MongoDB | `tests/` |
-| **Generative AI API** | Claude (`@anthropic-ai/sdk`) for triage and answers | `src/services/aiService.js` |
-| **RAG** | Chunk → vectorise → retrieve top-k → augment prompt → generate with citations | `src/services/retriever.js`, `src/controllers/aiController.js` |
-| **Docker** | `Dockerfile` + `docker-compose.yml` (app + MongoDB) | project root |
-| **Frontend** | HTML/CSS/vanilla JS SPA calling the REST API with `fetch` | `public/` |
+| Layer | Technology |
+|---|---|
+| Runtime | Node.js 20+ |
+| Backend | Express 5 (REST API, async error handling), layered as routes, controllers, services, models |
+| Database | MongoDB with Mongoose 9 (schemas, validation, virtuals, pre-save hooks, aggregation pipelines) |
+| Auth | JWT (Bearer tokens), bcryptjs password hashing, role-based authorization middleware |
+| Security | helmet (CSP), express-rate-limit on login and register, CORS, CSV formula-injection guard, input validation |
+| Background work | Node EventEmitter for domain events, setInterval scheduler for preventive plans and SLA escalation |
+| Logging | morgan HTTP logs, file-based activity log with fs/promises |
+| Frontend | Vanilla JavaScript ES modules, hash router, no framework, hand-written CSS |
+| Testing | node:test + Supertest, mongodb-memory-server |
+| DevOps | Dockerfile + docker-compose, works on Render with MongoDB Atlas |
 
-### Folder structure
+### Folder Structure
 
 ```
 fixit-desk/
-├── public/                 # frontend (served by Express)
-│   ├── index.html
-│   ├── style.css
-│   └── app.js
-├── src/
-│   ├── app.js              # express app: middleware + routes
-│   ├── server.js           # loads .env, connects DB, starts server
-│   ├── seed.js             # demo data
-│   ├── config/db.js
-│   ├── models/             # User, Ticket, KnowledgeDoc
-│   ├── middleware/         # auth (protect/authorize), error handlers
-│   ├── services/           # TicketService, AiService, retriever, eventBus
-│   ├── controllers/        # auth, ticket, admin, ai
-│   ├── routes/             # authRoutes, ticketRoutes, adminRoutes, aiRoutes
-│   └── utils/AppError.js
-├── tests/                  # unit.test.js, api.test.js
-├── Dockerfile
-├── docker-compose.yml
-└── .env.example
+  src/
+    server.js            boots DB, seeds in memory mode, starts scheduler and HTTP server
+    app.js               express app, security middleware, routes, static frontend
+    constants.js         categories, priorities, statuses, blocks, SLA hours
+    config/db.js
+    middleware/          auth (protect, authorize), error handler
+    models/              User, WorkOrder, Asset, MaintenancePlan, Notice, Notification
+    services/            workOrderService (state machine, dispatch, SLA, crowd), analyticsService,
+                         scheduler, eventBus
+    controllers/         one per resource
+    routes/              one per resource
+    seed.js              deterministic demo data
+  public/
+    index.html
+    css/app.css
+    js/app.js            shell, router, command palette, notifications
+    js/api.js, js/ui.js
+    js/pages/            login, overview, orders, order, new-request, assets, plans, notices, people, activity
+  tests/api.test.js
+  Dockerfile, docker-compose.yml, .env.example
 ```
+
+### Work order lifecycle
+
+```
+open -> assigned -> in_progress -> resolved -> closed (after resident rating)
+  \________\______________________________-> cancelled
+```
+
+Allowed transitions are enforced in `workOrderService.js`; any other move returns `409`.
 
 ---
 
-## C. How to Run the Application
+## C. How to Run
 
 ### 1. Prerequisites
 
-| Software | Version | Needed for |
+| Software | Version | Notes |
 |---|---|---|
-| Node.js | 20 or newer (tested on 24) | running the app |
-| npm | comes with Node | installing packages |
-| Git | any | cloning |
-| MongoDB | 6+ locally, **or** a free MongoDB Atlas cluster, **or** Docker | database (optional, see "quick start" below) |
-| Anthropic API key | optional | real AI answers; without it the app uses a built-in fallback |
+| Node.js | 20 or newer | npm comes with it |
+| Git | any | to clone |
+| MongoDB | 6+ local, or Atlas, or Docker | optional: the quick start uses an in-memory database |
 
-### 2. Clone the repository
+### 2. Clone
 
 ```bash
-git clone https://github.com/<your-username>/fixit-desk.git
-cd fixit-desk
+git clone https://github.com/unrealvansh/FixIt-Desk-webdev-3-cqpstone.git
+cd FixIt-Desk-webdev-3-cqpstone
 ```
 
-### 3. Install dependencies
+### 3. Install
 
 ```bash
 npm install
 ```
 
-### 4. Configure environment variables
+### 4. Environment variables
 
 ```bash
-cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+cp .env.example .env
 ```
 
-Edit `.env`:
+PowerShell: `Copy-Item .env.example .env`
 
 | Variable | Required | Example | Meaning |
 |---|---|---|---|
 | `PORT` | no | `5000` | server port |
-| `NODE_ENV` | no | `development` | `production` hides internal error messages |
-| `MONGO_URI` | yes | `mongodb://127.0.0.1:27017/fixit_desk` | MongoDB connection string, or `memory` |
-| `JWT_SECRET` | yes | long random string | signs login tokens |
+| `NODE_ENV` | no | `development` | `production` hides internal error details |
+| `MONGO_URI` | yes | `mongodb://127.0.0.1:27017/fixit_desk` | connection string, or `memory` for a throwaway DB |
+| `JWT_SECRET` | yes | 64 hex chars | signs login tokens |
 | `JWT_EXPIRES_IN` | no | `1d` | token lifetime |
-| `CORS_ORIGIN` | no | `http://localhost:5173` | only if a frontend runs on another origin |
-| `ANTHROPIC_API_KEY` | no | `sk-ant-...` | enables Claude for triage and help desk |
-| `CLAUDE_MODEL` | no | `claude-opus-5-5` | model used for AI calls |
+| `CORS_ORIGIN` | no | `http://localhost:5173` | only if the frontend runs on another origin |
 
-Generate a JWT secret:
+Generate a secret:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -153,195 +142,169 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ### 5. Database setup
 
-Pick **one**:
+Choose one:
 
-- **Local MongoDB:** install MongoDB Community Server, make sure the service is running, keep `MONGO_URI=mongodb://127.0.0.1:27017/fixit_desk`.
-- **MongoDB Atlas (cloud, free):** create a free cluster → Database Access → add a user → Network Access → allow your IP → Connect → Drivers → copy the string into `MONGO_URI`, e.g. `mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/fixit_desk`.
-- **Docker:** `docker compose up -d mongo` and keep the local URI above.
+- **Quick start, nothing to install:** skip this step and use `npm run dev:memory` below. It starts an in-memory MongoDB and seeds it automatically.
+- **Local MongoDB:** run MongoDB Community Server and keep `MONGO_URI=mongodb://127.0.0.1:27017/fixit_desk`.
+- **MongoDB Atlas:** create a free cluster, add a database user, allow your IP, and paste the `mongodb+srv://...` string into `MONGO_URI`.
+- **Docker:** `docker compose up -d mongo`.
 
-Then load the demo data (this **wipes** users, tickets and knowledge docs in that database):
+Load demo data (this wipes the collections in that database):
 
 ```bash
 npm run seed
 ```
 
-### 6. Run the backend + frontend
+The seed creates 1 admin, 4 technicians, 6 residents across blocks A to D, 9 assets, 5 maintenance plans, 3 notices and about two weeks of realistic work order history.
 
-The frontend is served by the same Express server, so one command runs everything:
+### 6. Run
 
 ```bash
-npm run dev       # auto-restarts on file changes
-# or
-npm start         # production style
+npm run dev:memory
 ```
 
-**Quick start without installing MongoDB:** `npm run dev:memory` starts an in-memory MongoDB, seeds the demo data automatically and runs the app (data is lost when you stop it).
+In-memory database with seeded data. Data is lost when the server stops.
 
-**Run everything in Docker:** `docker compose up --build` (starts MongoDB + the app; seed with `docker compose exec app node src/seed.js`).
+```bash
+npm run dev
+```
 
-### 7. Access URLs
+Uses `MONGO_URI` from `.env` and restarts on file changes. `npm start` runs it without watching.
+
+Docker (app + MongoDB):
+
+```bash
+docker compose up --build
+docker compose exec app node src/seed.js
+```
+
+### 7. URLs
 
 | What | URL |
 |---|---|
-| Web app (frontend) | http://localhost:5000 |
-| REST API base | http://localhost:5000/api |
+| Web app | http://localhost:5000 |
+| API base | http://localhost:5000/api |
 | Health check | http://localhost:5000/api/health |
 
-### 8. Demo accounts (created by the seed)
+### 8. Demo accounts
 
-All use password **`Pass@123`**.
+Password for all: **`Pass@123`**. The login page has one-click buttons for the first three.
 
-| Role | Email |
-|---|---|
-| Admin | `admin@fixit.test` |
-| Technician (electrical, internet) | `sana@fixit.test` |
-| Technician (plumbing, carpentry) | `ravi@fixit.test` |
-| Resident (room B-204) | `aman@fixit.test` |
-| Resident (room A-112) | `neha@fixit.test` |
+| Role | Email | Notes |
+|---|---|---|
+| Admin (estate office) | `admin@fixitdesk.test` | |
+| Technician | `sana@fixitdesk.test` | electrical, internet |
+| Technician | `ravi@fixitdesk.test` | plumbing, civil |
+| Resident | `aman@fixitdesk.test` | Block B, room B-204 |
+| Resident | `riya@fixitdesk.test` | Block B, room B-215 |
+| Resident | `neha@fixitdesk.test` | Block A, room A-112 |
 
-The login page also has one-click buttons that fill these in.
-
-### 9. Run the tests
+### 9. Tests
 
 ```bash
 npm test
 ```
 
-16 tests: unit tests for the retriever and rule-based triage, and API tests that go through the whole complaint lifecycle (register → raise → assign → work → resolve → rate), role checks (401/403/404/409) and the AI endpoints. They use an in-memory MongoDB and never call the paid AI API. (Tests use Node's built-in `node:test` runner with Supertest; Jest's VM sandbox breaks the current MongoDB driver's handshake.)
+15 API tests on an in-memory database: auth, the full lifecycle, SLA due times, privacy between residents, auto-assign, notifications, common-area join and crowd escalation, preventive plans, overdue escalation, analytics, CSV formula guard and asset failure tracking.
 
-### 10. Deployment (Render + Atlas)
+### 10. Deploy (Render + Atlas)
 
-1. Push the repo to GitHub.
-2. Create a MongoDB Atlas cluster (step 5) and allow access from `0.0.0.0/0`.
-3. On Render: **New → Web Service** → pick the repo → Build `npm install` → Start `npm start`.
-4. Add env vars `MONGO_URI`, `JWT_SECRET`, `NODE_ENV=production` (and `ANTHROPIC_API_KEY` if you want AI).
-5. Run the seed once from your machine with `MONGO_URI` pointing at Atlas: `npm run seed`.
+1. Create an Atlas cluster and allow `0.0.0.0/0`.
+2. Render: New Web Service, this repo, build `npm install`, start `npm start`.
+3. Set `MONGO_URI`, `JWT_SECRET`, `NODE_ENV=production`.
+4. Seed once from your machine with `MONGO_URI` pointing at Atlas: `npm run seed`.
 
 ---
 
 ## D. Actors / User Roles
 
-| Actor | How they get an account | Responsibilities | Permissions |
-|---|---|---|---|
-| **Resident** | Signs up on the website | Raise complaints, follow progress, talk to the technician in comments, cancel if no longer needed, rate the fix, ask the help desk | Create tickets; view/comment/cancel/rate **only their own** tickets; use AI triage and help desk; edit own profile |
-| **Technician** | Created by the admin | Do the assigned repair work and keep the status updated | View and comment **only tickets assigned to them**; move them `assigned → in_progress → resolved`; use help desk |
-| **Admin (Warden office)** | Seeded / created in the database | Run the maintenance office: assign work, manage staff, maintain the help-desk documents, monitor performance | View all tickets with filters; assign/reassign; cancel; create technicians; activate/deactivate users; view stats and activity log; CRUD knowledge base; use AI |
-| **Guest** (not logged in) | — | — | Register, login, health check only |
+| Actor | Account | Can do |
+|---|---|---|
+| **Guest** | not logged in | Register as a resident, log in, health check |
+| **Resident** | self sign-up with block and room | Raise room or common-area requests, see own requests plus common-area jobs in their block, mark "affected too", comment, cancel before work starts, rate the fix to close it, read notices, get notifications |
+| **Technician** | created by the admin with skills | See only jobs assigned to them in a due-time sorted queue, start and resolve work with notes, comment, view assets and their history, read notices |
+| **Admin (estate office)** | seeded | Everything across all blocks: dispatch and auto-assign, cancel, raise work orders against assets, manage assets, maintenance plans and notices, add technicians, activate or deactivate users, analytics, activity log, CSV export |
 
 ---
 
-## E. Actor-Wise API Documentation
+## E. Actor-wise API Documentation
 
-**Base URL:** `http://localhost:5000/api`
-
-**Authentication:** every endpoint marked 🔒 needs the header
-
-```
-Authorization: Bearer <token from /auth/login or /auth/register>
-```
-
-**Response format** (all endpoints):
+All responses use one shape:
 
 ```json
-{ "success": true, "message": "optional text", "data": { } }
+{ "success": true, "message": "optional text", "data": {} }
 ```
+
+Errors:
 
 ```json
-{ "success": false, "message": "what went wrong" }
+{ "success": false, "message": "What went wrong" }
 ```
 
-**Status codes used:** `200` OK, `201` created, `400` validation error, `401` not logged in / bad token, `403` wrong role, `404` not found (or not yours), `409` conflict (duplicate email, invalid status change), `429` rate limited, `500` server error.
+Protected endpoints need `Authorization: Bearer <token>`. Status codes: `400` validation, `401` no or bad token, `403` wrong role or not your record, `404` not found, `409` invalid state change, `429` rate limited.
 
----
+### Guest
 
-### Actor: Guest (public)
+| Method | Endpoint | Purpose | Auth | Body |
+|---|---|---|---|---|
+| POST | `/api/auth/register` | Create a resident account | none | `name, email, password, block, room?, phone?` |
+| POST | `/api/auth/login` | Get a token | none | `email, password` |
+| GET | `/api/health` | Liveness check | none | none |
 
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| GET | `/health` | Server status and AI mode | none |
-| POST | `/auth/register` | Register as a resident | none (rate limited) |
-| POST | `/auth/login` | Login (any role) | none (rate limited) |
+**Example: register**
 
-#### `POST /api/auth/register`
+```http
+POST /api/auth/register
+Content-Type: application/json
 
-Body: `name` (required), `email` (required), `password` (required, min 6), `room`, `phone`. Any `role` sent is ignored — sign-up always creates a resident.
-
-```json
-{
-  "name": "Aman Verma",
-  "email": "aman@fixit.test",
-  "password": "Pass@123",
-  "room": "B-204",
-  "phone": "9000000004"
-}
+{ "name": "Karan Joshi", "email": "karan@example.com", "password": "Secret@12", "block": "C", "room": "C-118" }
 ```
-
-Response `201`:
 
 ```json
 {
   "success": true,
   "message": "Registered successfully",
   "data": {
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "user": { "id": "6650f1...", "name": "Aman Verma", "email": "aman@fixit.test", "role": "resident", "room": "B-204", "phone": "9000000004", "skills": [] }
-  }
-}
-```
-
-Errors: `400` validation (`"Password must be at least 6 characters"`), `409` `"email already exists"`.
-
-#### `POST /api/auth/login`
-
-```json
-{ "email": "admin@fixit.test", "password": "Pass@123" }
-```
-
-Response `200`:
-
-```json
-{
-  "success": true,
-  "message": "Login successful",
-  "data": {
     "token": "eyJhbGciOi...",
-    "user": { "id": "6650f0...", "name": "Warden Office", "email": "admin@fixit.test", "role": "admin" }
+    "user": { "id": "6751...", "name": "Karan Joshi", "email": "karan@example.com", "role": "resident", "block": "C", "room": "C-118", "skills": [], "isActive": true }
   }
 }
 ```
 
-Errors: `400` missing fields, `401` `"Invalid email or password"`, `403` account deactivated.
+**Example: login**
 
-#### `GET /api/health`
+```http
+POST /api/auth/login
+Content-Type: application/json
 
-```json
-{ "success": true, "status": "ok", "ai": "rules-fallback", "time": "2026-11-30T05:00:00.000Z" }
+{ "email": "aman@fixitdesk.test", "password": "Pass@123" }
 ```
 
----
+```json
+{ "success": true, "message": "Login successful", "data": { "token": "eyJhbGciOi...", "user": { "name": "Aman Verma", "role": "resident", "block": "B", "room": "B-204" } } }
+```
 
-### Actor: Any logged-in user (resident, technician, admin)
+### Any logged-in user
 
-| Method | Endpoint | Description | Auth |
+| Method | Endpoint | Purpose | Body / Params |
 |---|---|---|---|
-| GET | `/auth/me` | View own profile | 🔒 any role |
-| PUT | `/auth/me` | Update own name, phone, room, password | 🔒 any role |
-| GET | `/tickets` | List tickets (automatically scoped by role) | 🔒 any role |
-| GET | `/tickets/:id` | Ticket detail with timeline and comments | 🔒 owner / assignee / admin |
-| POST | `/tickets/:id/comments` | Add a comment | 🔒 owner / assignee / admin |
-| POST | `/ai/ask` | Ask the RAG help desk | 🔒 any role (15/min) |
+| GET | `/api/auth/me` | Current profile | none |
+| PUT | `/api/auth/me` | Update profile | `name?, phone?, room?, block?, password?` |
+| GET | `/api/work-orders` | List work orders visible to you | query: `status` (`active` or a status), `category`, `priority`, `block`, `source`, `overdue=true`, `q`, `sort=due`, `page`, `limit` |
+| GET | `/api/work-orders/:id` | Full detail with timeline and comments | `id` |
+| POST | `/api/work-orders/:id/comments` | Add a message | `text` |
+| GET | `/api/notices` | Notices for you (residents see all-block and own-block) | none |
+| GET | `/api/notifications` | Latest notifications and unread count | none |
+| PATCH | `/api/notifications/read-all` | Mark all read | none |
 
-#### `PUT /api/auth/me`
+Visibility for list and detail: admin sees everything, a technician sees jobs assigned to them, a resident sees jobs they raised or joined plus common-area jobs in their own block. Anything else returns `403`.
 
-```json
-{ "phone": "9876543210", "room": "B-205" }
+**Example: list active, due first**
+
+```http
+GET /api/work-orders?status=active&sort=due&limit=2
+Authorization: Bearer <token>
 ```
-
-Response `200`: `{ "success": true, "message": "Profile updated", "data": { "id": "...", "name": "Aman Verma", "room": "B-205", ... } }`
-
-#### `GET /api/tickets?status=open&category=plumbing&q=tap&page=1&limit=20`
-
-All query params are optional. Residents get only their tickets, technicians only tickets assigned to them, admin gets everything.
 
 ```json
 {
@@ -349,299 +312,265 @@ All query params are optional. Residents get only their tickets, technicians onl
   "data": {
     "items": [
       {
-        "_id": "6650f2...",
-        "code": "FX-SVI0L25",
-        "title": "Bathroom tap leaking continuously",
-        "category": "plumbing",
-        "priority": "medium",
-        "status": "open",
-        "location": "B-204",
-        "raisedBy": { "_id": "...", "name": "Aman Verma", "room": "B-204" },
-        "assignedTo": null,
-        "createdAt": "2026-11-30T04:31:00.000Z"
+        "_id": "6752...", "code": "WO-NA0HE31", "title": "Geyser not heating", "category": "electrical",
+        "priority": "high", "status": "assigned", "block": "B", "location": "Floor 2 washroom", "scope": "common",
+        "source": "request", "dueAt": "2026-12-05T13:46:00.000Z", "overdue": true, "affectedCount": 2,
+        "assignedTo": { "name": "Sana Shaikh" }
       }
     ],
-    "total": 1,
-    "page": 1,
-    "pages": 1
+    "total": 9, "page": 1, "pages": 5
   }
 }
 ```
 
-#### `GET /api/tickets/:id`
+**Example: comment**
 
-```json
-{
-  "success": true,
-  "data": {
-    "_id": "6650f2...",
-    "code": "FX-SVI0L25",
-    "title": "Switchboard sparking near bed",
-    "status": "in_progress",
-    "priority": "high",
-    "raisedBy": { "name": "Neha Patil", "room": "A-112" },
-    "assignedTo": { "name": "Sana Shaikh", "phone": "9000000003" },
-    "history": [
-      { "status": "open", "note": "Complaint raised", "by": { "name": "Neha Patil", "role": "resident" }, "at": "..." },
-      { "status": "assigned", "note": "Assigned to Sana Shaikh", "by": { "name": "Warden Office", "role": "admin" }, "at": "..." },
-      { "status": "in_progress", "note": "Checking wiring, MCB switched off", "by": { "name": "Sana Shaikh", "role": "technician" }, "at": "..." }
-    ],
-    "comments": [
-      { "_id": "...", "text": "Please come before 6 PM.", "by": { "name": "Neha Patil", "role": "resident" }, "at": "..." }
-    ]
-  }
-}
+```http
+POST /api/work-orders/6752.../comments
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "text": "Room will be open after 5pm" }
 ```
 
-Error: `404` `"Ticket not found"` also when the ticket exists but is not yours (so IDs cannot be probed).
-
-#### `POST /api/tickets/:id/comments`
-
 ```json
-{ "text": "Washer replaced, please check tonight." }
+{ "success": true, "message": "Comment added", "data": { "code": "WO-NA0HE31", "comments": [ { "text": "Room will be open after 5pm", "by": { "name": "Aman Verma", "role": "resident" } } ] } }
 ```
 
-Response `201`: `{ "success": true, "message": "Comment added", "data": { ...full ticket... } }`
+**Example: notifications**
 
-#### `POST /api/ai/ask` — RAG help desk
-
-```json
-{ "question": "My switch is giving sparks, what should I do?" }
+```http
+GET /api/notifications
+Authorization: Bearer <token>
 ```
 
-Response `200`:
-
 ```json
-{
-  "success": true,
-  "data": {
-    "answer": "Switch off the MCB in your room immediately and call the warden desk at extension 100, then raise a HIGH priority complaint [1].",
-    "sources": [ { "title": "Electrical safety", "part": 1, "score": 0.29 } ],
-    "source": "ai"
-  }
-}
+{ "success": true, "data": { "unread": 1, "items": [ { "text": "WO-NA0HE31 was resolved", "workOrder": "6752...", "read": false, "createdAt": "2026-12-05T16:20:00.000Z" } ] } }
 ```
 
-`source` is `ai` (Claude answered from the retrieved passages), `retrieval-only` (no API key: best matching passage returned as-is) or `none` (nothing relevant found).
+### Resident
 
----
-
-### Actor: Resident
-
-| Method | Endpoint | Description | Auth |
+| Method | Endpoint | Purpose | Body |
 |---|---|---|---|
-| POST | `/ai/triage` | Get suggested category + priority for a draft complaint | 🔒 resident, admin |
-| POST | `/tickets` | Raise a complaint | 🔒 resident |
-| GET | `/tickets` | My complaints | 🔒 resident |
-| PATCH | `/tickets/:id/cancel` | Cancel (only while `open` or `assigned`) | 🔒 resident (own), admin |
-| POST | `/tickets/:id/feedback` | Rate a `resolved` complaint → `closed` | 🔒 resident (own) |
+| POST | `/api/work-orders` | Raise a request (block comes from the profile, SLA due time is set from priority) | `title, description, category, priority, scope (room or common), location?` |
+| POST | `/api/work-orders/:id/affected` | Join or leave a common-area job in your block. 3 affected makes it high priority | none |
+| PATCH | `/api/work-orders/:id/cancel` | Cancel your own request while it is open or assigned | none |
+| POST | `/api/work-orders/:id/feedback` | Rate a resolved request, which closes it | `rating (1-5), feedback?` |
 
-#### `POST /api/ai/triage`
+**Example: raise a request**
 
-```json
-{ "title": "Water overflow in washroom", "description": "Pipe burst, flood on the floor" }
+```http
+POST /api/work-orders
+Authorization: Bearer <resident token>
+Content-Type: application/json
+
+{ "title": "Tube light flickering", "description": "Light in my room flickers all evening", "category": "electrical", "priority": "medium", "scope": "room" }
 ```
 
 ```json
 {
   "success": true,
-  "data": { "category": "plumbing", "priority": "high", "reason": "A burst pipe flooding the floor is urgent.", "source": "ai" }
+  "message": "Request raised",
+  "data": { "_id": "6753...", "code": "WO-NB12K9", "status": "open", "block": "B", "location": "B-204", "dueAt": "2026-12-06T16:00:00.000Z", "history": [ { "status": "open", "note": "Request raised" } ] }
 }
 ```
 
-#### `POST /api/tickets`
+**Example: I am affected too**
 
-Body: `title` (required, ≤120), `description` (required, ≤2000), `category` (`plumbing | electrical | carpentry | internet | cleaning | other`), `priority` (`low | medium | high`), `location` (defaults to the resident's room).
-
-```json
-{
-  "title": "Bathroom tap leaking",
-  "description": "The tap keeps dripping even when fully closed.",
-  "category": "plumbing",
-  "priority": "medium",
-  "location": "B-204"
-}
+```http
+POST /api/work-orders/6752.../affected
+Authorization: Bearer <resident token>
 ```
 
-Response `201`:
-
 ```json
-{
-  "success": true,
-  "message": "Complaint raised",
-  "data": {
-    "_id": "6650f3...",
-    "code": "FX-SWENE51",
-    "status": "open",
-    "title": "Bathroom tap leaking",
-    "history": [ { "status": "open", "note": "Complaint raised", "by": { "name": "Aman Verma" } } ]
-  }
-}
+{ "success": true, "message": "Updated", "data": { "code": "WO-NA0HE31", "affectedCount": 3, "priority": "high" } }
 ```
 
-Errors: `400` `"Title is required"`, `403` if a non-resident calls it.
+**Example: rate and close**
 
-#### `PATCH /api/tickets/:id/cancel`
+```http
+POST /api/work-orders/6753.../feedback
+Authorization: Bearer <resident token>
+Content-Type: application/json
 
-```json
-{ "note": "Fixed it myself" }
+{ "rating": 4, "feedback": "Quick fix" }
 ```
 
-Response `200`: `{ "success": true, "message": "Complaint cancelled", "data": { "status": "cancelled", ... } }` — `409` `"Cannot change status from 'closed' to 'cancelled'"` if it is too late.
-
-#### `POST /api/tickets/:id/feedback`
-
 ```json
-{ "rating": 5, "feedback": "Quick fix, thanks!" }
+{ "success": true, "message": "Thanks for the feedback", "data": { "status": "closed", "rating": 4 } }
 ```
 
-Response `200`: `{ "success": true, "message": "Thanks for the feedback", "data": { "status": "closed", "rating": 5, ... } }` — `400` if rating is not 1-5, `409` if the ticket is not `resolved`.
+### Technician
 
----
-
-### Actor: Technician
-
-| Method | Endpoint | Description | Auth |
+| Method | Endpoint | Purpose | Body |
 |---|---|---|---|
-| GET | `/tickets` | Tickets assigned to me | 🔒 technician |
-| GET | `/tickets/:id` | Detail of an assigned ticket | 🔒 technician (assignee) |
-| PATCH | `/tickets/:id/status` | Move `assigned → in_progress` or `in_progress → resolved` | 🔒 technician (assignee) |
-| POST | `/tickets/:id/comments` | Talk to the resident | 🔒 technician (assignee) |
+| PATCH | `/api/work-orders/:id/status` | Move your job `assigned -> in_progress -> resolved` | `status, note?` |
+| GET | `/api/assets` | Asset list with request count in the last 90 days | query: `block?, status?` |
+| GET | `/api/assets/:id` | Asset with full work order history and replacement flag | `id` |
 
-#### `PATCH /api/tickets/:id/status`
+**Example: resolve**
 
-```json
-{ "status": "resolved", "note": "Pipe joint replaced" }
+```http
+PATCH /api/work-orders/6753.../status
+Authorization: Bearer <technician token>
+Content-Type: application/json
+
+{ "status": "resolved", "note": "Replaced choke" }
 ```
 
-Response `200`:
-
 ```json
-{ "success": true, "message": "Status updated", "data": { "status": "resolved", "resolvedAt": "2026-11-30T05:01:40.849Z", ... } }
+{ "success": true, "message": "Status updated", "data": { "status": "resolved", "resolvedAt": "2026-12-05T17:10:00.000Z" } }
 ```
 
-Errors: `400` status other than `in_progress`/`resolved`, `404` not assigned to you, `409` `"Cannot change status from 'assigned' to 'resolved'"`.
+A move that skips a step, for example `open -> resolved`, returns `409`.
 
----
+**Example: asset detail**
 
-### Actor: Admin (Warden office)
-
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| GET | `/tickets` | All tickets with filters (`status`, `category`, `priority`, `q`, `page`, `limit`) | 🔒 admin |
-| PATCH | `/tickets/:id/assign` | Assign / reassign a technician | 🔒 admin |
-| PATCH | `/tickets/:id/cancel` | Cancel any open/assigned ticket | 🔒 admin |
-| GET | `/admin/users?role=technician` | List users (optional role filter) | 🔒 admin |
-| POST | `/admin/technicians` | Create a technician account | 🔒 admin |
-| PATCH | `/admin/users/:id/status` | Activate / deactivate a user | 🔒 admin |
-| GET | `/admin/stats` | Dashboard numbers | 🔒 admin |
-| GET | `/admin/activity?limit=50` | Recent lines of the activity log file | 🔒 admin |
-| GET | `/admin/kb` | List knowledge-base documents | 🔒 admin |
-| POST | `/admin/kb` | Add a document | 🔒 admin |
-| PUT | `/admin/kb/:id` | Edit a document | 🔒 admin |
-| DELETE | `/admin/kb/:id` | Delete a document | 🔒 admin |
-
-#### `PATCH /api/tickets/:id/assign`
-
-```json
-{ "technicianId": "6650f0a1b2c3d4e5f6a7b8c9" }
+```http
+GET /api/assets/6751...
+Authorization: Bearer <token>
 ```
-
-Response `200`: `{ "success": true, "message": "Technician assigned", "data": { "status": "assigned", "assignedTo": { "name": "Ravi Kumar", ... }, ... } }` — `404` `"Active technician not found"`, `409` if the ticket is already in progress or closed.
-
-#### `POST /api/admin/technicians`
-
-```json
-{
-  "name": "Ravi Kumar",
-  "email": "ravi@fixit.test",
-  "password": "Pass@123",
-  "phone": "9000000002",
-  "skills": ["plumbing", "carpentry"]
-}
-```
-
-Response `201`: `{ "success": true, "message": "Technician created", "data": { "id": "...", "role": "technician", "skills": ["plumbing", "carpentry"], ... } }`
-
-#### `PATCH /api/admin/users/:id/status`
-
-```json
-{ "isActive": false }
-```
-
-Response `200`: `{ "success": true, "message": "User deactivated", "data": { "isActive": false, ... } }` — a deactivated user cannot log in and their existing token stops working.
-
-#### `GET /api/admin/stats`
 
 ```json
 {
   "success": true,
   "data": {
-    "total": 5,
-    "byStatus": { "open": 1, "assigned": 1, "in_progress": 1, "closed": 2 },
-    "byCategory": { "plumbing": 2, "carpentry": 1, "electrical": 1, "internet": 1 },
-    "technicians": [
-      { "technicianId": "...", "name": "Ravi Kumar", "assigned": 2, "resolved": 2, "avgRating": 5 },
-      { "technicianId": "...", "name": "Sana Shaikh", "assigned": 2, "resolved": 0, "avgRating": null }
-    ],
-    "avgResolutionHours": 14
+    "asset": { "tag": "GEY-B2-01", "name": "Geyser 25L, washroom 2", "category": "electrical", "block": "B", "status": "under_repair" },
+    "history": [ { "code": "WO-NA0HE31", "title": "Geyser not heating", "status": "assigned", "source": "request" } ],
+    "failures90d": 4,
+    "replaceSuggested": true
   }
 }
 ```
 
-#### `GET /api/admin/activity`
+### Admin (estate office)
+
+Work orders
+
+| Method | Endpoint | Purpose | Body |
+|---|---|---|---|
+| POST | `/api/work-orders` | Create a work order for any block, optionally against an asset | resident fields + `block, asset?` |
+| PATCH | `/api/work-orders/:id/assign` | Assign or reassign | `technicianId` |
+| PATCH | `/api/work-orders/:id/auto-assign` | Pick the least busy technician with the matching skill | none |
+| PATCH | `/api/work-orders/:id/cancel` | Cancel any open or assigned job | none |
+
+Assets
+
+| Method | Endpoint | Purpose | Body |
+|---|---|---|---|
+| POST | `/api/assets` | Register an asset | `tag, name, category, block, location?, installedOn?` |
+| PUT | `/api/assets/:id` | Update, for example status `working`, `under_repair`, `retired` | any asset field |
+| DELETE | `/api/assets/:id` | Delete (409 if it has work order history) | none |
+
+Maintenance plans
+
+| Method | Endpoint | Purpose | Body |
+|---|---|---|---|
+| GET | `/api/plans` | All plans by next due date | none |
+| POST | `/api/plans` | Create a recurring plan | `title, everyDays, block, category?, priority?, description?, location?, asset?, nextDueAt?` |
+| PUT | `/api/plans/:id` | Edit or pause (`active: false`) | any plan field |
+| DELETE | `/api/plans/:id` | Delete | none |
+| POST | `/api/plans/:id/run` | Generate its work order now | none |
+
+Notices, people, analytics
+
+| Method | Endpoint | Purpose | Body / Params |
+|---|---|---|---|
+| POST | `/api/notices` | Publish a notice | `title, body, block? (empty = all), pinned?` |
+| DELETE | `/api/notices/:id` | Remove a notice | none |
+| GET | `/api/admin/users` | List users | query: `role?` |
+| POST | `/api/admin/technicians` | Add a technician | `name, email, password, phone?, skills[]` |
+| PATCH | `/api/admin/users/:id/status` | Activate or deactivate | `isActive` |
+| GET | `/api/admin/overview` | Operations analytics | none |
+| GET | `/api/admin/activity` | Recent audit log lines | query: `limit?` (max 200) |
+| GET | `/api/admin/export.csv` | Download all work orders as CSV | none |
+
+**Example: auto-assign**
+
+```http
+PATCH /api/work-orders/6752.../auto-assign
+Authorization: Bearer <admin token>
+```
+
+```json
+{ "success": true, "message": "Technician auto-assigned", "data": { "code": "WO-NA0HE31", "status": "assigned", "assignedTo": { "name": "Sana Shaikh", "phone": "9000000003" } } }
+```
+
+**Example: create a preventive plan**
+
+```http
+POST /api/plans
+Authorization: Bearer <admin token>
+Content-Type: application/json
+
+{ "title": "Water tank cleaning", "everyDays": 90, "block": "B", "category": "plumbing", "location": "Terrace" }
+```
+
+```json
+{ "success": true, "message": "Plan created", "data": { "_id": "6754...", "title": "Water tank cleaning", "everyDays": 90, "nextDueAt": "2026-12-05T16:00:00.000Z", "active": true } }
+```
+
+**Example: run a plan now**
+
+```http
+POST /api/plans/6754.../run
+Authorization: Bearer <admin token>
+```
+
+```json
+{ "success": true, "message": "Work order WO-NATD862 created", "data": { "code": "WO-NATD862", "source": "preventive", "status": "open" } }
+```
+
+**Example: add a technician**
+
+```http
+POST /api/admin/technicians
+Authorization: Bearer <admin token>
+Content-Type: application/json
+
+{ "name": "Deepak Rao", "email": "deepak@fixitdesk.test", "password": "Temp@123", "skills": ["plumbing", "civil"] }
+```
+
+```json
+{ "success": true, "message": "Technician added", "data": { "id": "6755...", "name": "Deepak Rao", "role": "technician", "skills": ["plumbing", "civil"], "isActive": true } }
+```
+
+**Example: analytics overview**
+
+```http
+GET /api/admin/overview
+Authorization: Bearer <admin token>
+```
 
 ```json
 {
   "success": true,
-  "data": [
-    "2026-11-30T05:01:40.865Z | FX-SWENE51 | closed | status=closed | by=Aman Verma (resident)",
-    "2026-11-30T05:01:40.849Z | FX-SWENE51 | resolved | status=resolved | by=Ravi Kumar (technician)"
-  ]
+  "data": {
+    "total": 58, "active": 14, "unassigned": 4, "overdue": 2, "preventive": 6, "resolved": 40,
+    "slaCompliance": 83, "mttrHours": 9.4, "avgRating": 4.2,
+    "byCategory": [ { "_id": "plumbing", "count": 15 } ],
+    "heat": [ { "block": "B", "category": "electrical", "count": 6 } ],
+    "days": [ { "date": "2026-12-05", "created": 5, "resolved": 3 } ],
+    "technicians": [ { "name": "Sana Shaikh", "skills": ["electrical", "internet"], "active": 3, "done": 11, "onTime": 9, "rating": 4.4 } ],
+    "repeatAssets": [ { "tag": "GEY-B2-01", "name": "Geyser 25L, washroom 2", "failures": 4 } ]
+  }
 }
 ```
 
-#### `POST /api/admin/kb`
+**Example: CSV export**
 
-Separate paragraphs with a blank line; each paragraph becomes a searchable chunk.
-
-```json
-{
-  "title": "Laundry rules",
-  "content": "Washing machines are on the ground floor and work from 7 AM to 11 PM.\n\nBook a slot at the warden desk on weekends.",
-  "tags": ["laundry"]
-}
+```http
+GET /api/admin/export.csv
+Authorization: Bearer <admin token>
 ```
 
-Response `201`: `{ "success": true, "message": "Document added", "data": { "_id": "...", "title": "Laundry rules", ... } }`
-
-`PUT /api/admin/kb/:id` takes the same fields (all optional); `DELETE /api/admin/kb/:id` returns `{ "success": true, "message": "Document deleted" }`.
+Response is `text/csv` with columns `code, title, category, priority, block, location, source, status, raised_by, technician, created_at, due_at, resolved_at, overdue, rating`. Cells starting with `= + - @` are prefixed with `'` so spreadsheets do not run them as formulas.
 
 ---
 
-## How the AI parts work
+## Background jobs
 
-**Triage:** `POST /ai/triage` sends the title and description to Claude with a system prompt that asks for a JSON object with a category, priority and reason. The server validates the JSON against the allowed values. If there is no API key, or the call fails, a keyword-based classifier (`ruleTriage`) answers instead, so the feature always works.
+The scheduler runs every minute:
 
-**RAG help desk:**
-
-1. **Chunk:** every knowledge-base document is split into paragraphs.
-2. **Vectorise:** each chunk and the question become TF-IDF vectors (term frequency × inverse document frequency).
-3. **Retrieve:** chunks are ranked by cosine similarity and the top 3 are kept.
-4. **Augment:** those chunks are put into the prompt as numbered context.
-5. **Generate:** Claude answers only from that context and cites `[1]`, `[2]`; if nothing relevant was retrieved it says so instead of guessing.
-
-TF-IDF is used instead of an embeddings API so the project runs with no extra service; for a large knowledge base it would be replaced by embeddings stored in a vector database (Atlas Vector Search, pgvector).
-
----
-
-## Security notes
-
-- Passwords are hashed with bcrypt and never returned (`select: false`).
-- Public sign-up can only create residents; the `role` field is ignored.
-- Residents and technicians get `404` for tickets that are not theirs, so ticket IDs cannot be probed.
-- `helmet` sets security headers (including a Content Security Policy, so the frontend uses no inline scripts); every value the frontend renders is HTML-escaped.
-- Login/register are limited to 20 attempts per 15 minutes per IP; AI routes to 15 per minute.
-- JSON bodies are limited to 50 KB; search input is regex-escaped.
-- In production, 500 errors return a generic message.
-- Known limit: the frontend keeps the JWT in `localStorage` for simplicity; an `httpOnly` cookie would be safer.
+- opens work orders for maintenance plans whose `nextDueAt` has passed and moves the plan forward by `everyDays`
+- marks active work orders past `dueAt` as escalated once and notifies every admin

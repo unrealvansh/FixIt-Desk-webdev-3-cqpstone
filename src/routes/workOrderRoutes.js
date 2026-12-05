@@ -1,16 +1,15 @@
 const router = require('express').Router();
-const ctrl = require('../controllers/ticketController');
+const ctrl = require('../controllers/workOrderController');
 const { protect, authorize } = require('../middleware/auth');
 
-router.use(protect); // router-level middleware: every ticket route needs a logged-in user
+router.use(protect);
 
-router.route('/')
-  .post(authorize('resident'), ctrl.create)
-  .get(ctrl.list); // scoped by role inside the service
-
+router.route('/').get(ctrl.list).post(authorize('resident', 'admin'), ctrl.create);
 router.get('/:id', ctrl.get);
 router.post('/:id/comments', ctrl.comment);
+router.post('/:id/affected', authorize('resident'), ctrl.affected);
 router.patch('/:id/assign', authorize('admin'), ctrl.assign);
+router.patch('/:id/auto-assign', authorize('admin'), ctrl.autoAssign);
 router.patch('/:id/status', authorize('technician'), ctrl.updateStatus);
 router.patch('/:id/cancel', authorize('resident', 'admin'), ctrl.cancel);
 router.post('/:id/feedback', authorize('resident'), ctrl.feedback);
